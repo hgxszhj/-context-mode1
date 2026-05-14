@@ -13,9 +13,30 @@ set -uo pipefail  # NOT -e — we must never crash
 
 # ─── Helpers ──────────────────────────────────────────────────────────────────
 
-# Detect plugin root (directory containing this script's parent).
+# Detect plugin root.
+# 1. Honor explicit CLAUDE_PLUGIN_ROOT.
+# 2. Try $SCRIPT_DIR/.. (works for repo checkout: `bash scripts/ctx-debug.sh`).
+# 3. Fall back to common install locations (works for `bash <(curl ...)` standalone).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-$(cd "$SCRIPT_DIR/.." 2>/dev/null && pwd)}"
+
+# Process-substitution invocation lands SCRIPT_DIR in /dev/fd, so the parent
+# is /dev — not a context-mode checkout. Probe known install paths instead.
+if [ ! -f "$PLUGIN_ROOT/package.json" ] || ! grep -q '"name":[[:space:]]*"context-mode"' "$PLUGIN_ROOT/package.json" 2>/dev/null; then
+  PLUGIN_CACHE_LATEST="$(ls -1d "$HOME/.claude/plugins/cache/context-mode/context-mode"/*/ 2>/dev/null | sort -V | tail -1)"
+  CANDIDATES=(
+    "${PLUGIN_CACHE_LATEST%/}"
+    "$(npm root -g 2>/dev/null)/context-mode"
+    "/opt/homebrew/lib/node_modules/context-mode"
+    "/usr/local/lib/node_modules/context-mode"
+  )
+  for c in "${CANDIDATES[@]}"; do
+    if [ -n "$c" ] && [ -f "$c/package.json" ] && grep -q '"name":[[:space:]]*"context-mode"' "$c/package.json" 2>/dev/null; then
+      PLUGIN_ROOT="$c"
+      break
+    fi
+  done
+fi
 
 # timed SECS CMD [ARGS...] — portable timeout wrapper (macOS has no `timeout`)
 timed() {
@@ -225,6 +246,18 @@ kv "Shell" "${SHELL:-unknown}"
 [ -n "${BASH_VERSION:-}" ] && kv "Bash version" "$BASH_VERSION"
 [ -n "${ZSH_VERSION:-}" ]  && kv "Zsh version" "$ZSH_VERSION"
 kv "Locale" "LANG=${LANG:-unset}, LC_ALL=${LC_ALL:-unset}"
+
+# Desktop apps (macOS only).
+if [ "$OS_TYPE" = "macos" ]; then
+  for app_path in "/Applications/Claude.app" "/Applications/Codex.app"; do
+    app_name="$(basename "$app_path" .app)"
+    if [ -d "$app_path" ]; then
+      ver="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app_path/Contents/Info.plist" 2>/dev/null)"
+      bundle="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_path/Contents/Info.plist" 2>/dev/null)"
+      kv "$app_name.app" "v${ver:-unknown} (${bundle:-?})"
+    fi
+  done
+fi
 
 # ─── 2. Runtime Versions ─────────────────────────────────────────────────────
 
@@ -453,9 +486,16 @@ config_file "Claude settings.local.json" "$HOME_DIR/.claude/settings.local.json"
 # Gemini CLI
 config_file "Gemini settings.json" "$HOME_DIR/.gemini/settings.json"
 
-# Codex
+# Codex (CLI + desktop app share ~/.codex/)
 config_file "Codex config.toml" "$HOME_DIR/.codex/config.toml"
 config_file "Codex hooks.json" "$HOME_DIR/.codex/hooks.json"
+
+# Claude Desktop (macOS + Windows; distinct from Claude Code)
+if [ "$OS_TYPE" = "macos" ]; then
+  config_file "Claude Desktop config" "$HOME_DIR/Library/Application Support/Claude/claude_desktop_config.json"
+elif [ "$OS_TYPE" = "windows" ]; then
+  config_file "Claude Desktop config" "$APPDATA/Claude/claude_desktop_config.json"
+fi
 
 # Cursor (project + global)
 config_file "Cursor hooks.json (project)" "$CWD/.cursor/hooks.json"
@@ -586,6 +626,14 @@ if [ "$OS_TYPE" = "windows" ]; then
     fi
   fi
 fi
+
+# Hardcoded nvm path detection — common breakage when nvm version changes.
+# Hooks pinned to /Users/x/.nvm/versions/node/vN.M.K/... silently die after `nvm install <newer>`.
+for hooks_file in "$HOME_DIR/.codex/hooks.json" "$CLAUDE_SETTINGS"; do
+  if [ -f "$hooks_file" ] && grep -q 'nvm/versions/node/v[0-9]' "$hooks_file" 2>/dev/null; then
+    warn "$(basename "$hooks_file") has a hardcoded nvm node path — will break when nvm switches versions. Prefer 'context-mode hook <platform> <event>' form (resolved via PATH)."
+  fi
+done
 
 # ─── 8. SQLite / FTS5 Test ───────────────────────────────────────────────────
 
