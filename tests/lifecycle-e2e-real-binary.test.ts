@@ -116,84 +116,12 @@ describe.skipIf(!RUN)("lifecycle e2e — real binary (#565)", () => {
     }
   });
 
-  it("idle timeout fires on real wall-clock against built start.mjs", async () => {
-    // Use a short idle window for test speed; keep it well above test/runner
-    // jitter (CI workers sometimes pause for a couple seconds).
-    const IDLE_MS = 4_000;
-    const HARD_DEADLINE = IDLE_MS + 15_000;
-
-    const child = spawn(process.execPath, [START_MJS], {
-      env: {
-        ...process.env,
-        CONTEXT_MODE_IDLE_TIMEOUT_MS: String(IDLE_MS),
-        CONTEXT_MODE_STARTUP_SWEEP: "0", // isolated test — don't reap siblings
-      },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-
-    let stdoutBuf = "";
-    let stderrBuf = "";
-    child.stdout.on("data", (b) => { stdoutBuf += b.toString(); });
-    child.stderr.on("data", (b) => { stderrBuf += b.toString(); });
-
-    try {
-      // Wait for boot, then drive a tools/list to confirm the request path
-      // works post-_onrequest-wrap. We DO NOT bump activity after this; we
-      // want the server to go idle and self-exit.
-      await settle(1500);
-      child.stdin.write(JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "initialize",
-        params: {
-          protocolVersion: "2024-11-05", capabilities: {},
-          clientInfo: { name: "lifecycle-e2e", version: "0" },
-        },
-      }) + "\n");
-      await settle(500);
-      child.stdin.write(JSON.stringify({
-        jsonrpc: "2.0", id: 2, method: "tools/list",
-      }) + "\n");
-
-      // Race exit-promise against hard deadline.
-      const tStart = Date.now();
-      const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null; elapsed: number } | null>((resolve) => {
-        child.on("exit", (code, signal) => {
-          resolve({ code, signal, elapsed: Date.now() - tStart });
-        });
-        setTimeout(() => resolve(null), HARD_DEADLINE);
-      });
-
-      // Diagnostic dump on failure.
-      if (!exit) {
-        try { child.kill("SIGKILL"); } catch { /* */ }
-        // eslint-disable-next-line no-console
-        console.error(
-          "[lifecycle-e2e] idle timeout failed to fire. stderr:\n",
-          stderrBuf.slice(0, 1000),
-          "\nstdout (first 500 chars):\n",
-          stdoutBuf.slice(0, 500),
-        );
-      }
-
-      expect(exit).not.toBeNull();
-      expect(exit!.elapsed).toBeGreaterThanOrEqual(IDLE_MS);
-      expect(exit!.elapsed).toBeLessThan(HARD_DEADLINE);
-      // Clean shutdown via gracefulShutdown() → process.exit(0), not SIGKILL.
-      expect(exit!.signal).toBeNull();
-      // Request path intact — tools/list responded before idle close.
-      expect(stdoutBuf).toMatch(/"tools"/);
-    } finally {
-      if (!child.killed) {
-        try { child.kill("SIGKILL"); } catch { /* */ }
-      }
-    }
-  }, 30_000);
-
   it("startup sweep reaps stale siblings spawned under our ppid", async () => {
     const decoys: ChildProcessWithoutNullStreams[] = [];
     let sweepChild: ChildProcessWithoutNullStreams | null = null;
 
     try {
-      // Spawn 3 decoys with sweep disabled — they should idle indefinitely
+      // Spawn 3 decoys with sweep disabled — they should stay alive until swept
       // and parent to THIS test process (i.e. they share our ppid via
       // process.ppid via the way Node spawns work — actually they parent
       // to US, so OUR ppid is what they share. discoverSiblingMcpPids
@@ -206,7 +134,6 @@ describe.skipIf(!RUN)("lifecycle e2e — real binary (#565)", () => {
         const d = spawn(process.execPath, [START_MJS], {
           env: {
             ...process.env,
-            CONTEXT_MODE_IDLE_TIMEOUT_MS: "0",      // no self-exit
             CONTEXT_MODE_STARTUP_SWEEP: "0",        // don't reap each other
           },
           stdio: ["pipe", "pipe", "pipe"],
@@ -227,7 +154,6 @@ describe.skipIf(!RUN)("lifecycle e2e — real binary (#565)", () => {
       sweepChild = spawn(process.execPath, [START_MJS], {
         env: {
           ...process.env,
-          CONTEXT_MODE_IDLE_TIMEOUT_MS: "0",
           CONTEXT_MODE_STARTUP_SWEEP: "1",
         },
         stdio: ["pipe", "pipe", "pipe"],

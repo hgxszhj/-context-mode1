@@ -1,8 +1,8 @@
 /**
- * lifecycle-cross-adapter.test.ts — Cross-platform coverage for the #565
- * lifecycle/idle/sibling-sweep work.
+ * lifecycle-cross-adapter.test.ts — Cross-platform coverage for lifecycle
+ * and sibling-sweep work.
  *
- * The lifecycle guard, recordActivity hook and startupSiblingSweep are
+ * The lifecycle guard and startupSiblingSweep are
  * wired in `src/server.ts main()` ONCE, regardless of detected adapter —
  * the same code path serves Claude Code, OpenCode, Cursor, Pi, OpenClaw,
  * Codex, VS Code Copilot, JetBrains Copilot, Gemini CLI, Qwen Code, Kiro,
@@ -10,10 +10,7 @@
  *
  *   Tier A (cheap, every OS) — for every PlatformId (14 adapters):
  *     1. `getAdapter(id)` resolves to a concrete adapter instance.
- *     2. `startLifecycleGuard` returns a callable hybrid handle whose
- *        recordActivity/stop properties exist.
- *     3. `recordActivity()` actually resets the idle clock for that
- *        platform's lifecycle flow (no per-adapter divergence allowed).
+ *     2. `startLifecycleGuard` returns a callable handle with `.stop`.
  *
  *   Tier B (POSIX-only, Ubuntu + macOS CI) — real-binary sibling sweep:
  *     Spawns two decoy `node` processes whose argv matches the production
@@ -72,9 +69,9 @@ const ALL_PLATFORMS: PlatformId[] = [
 // Tier A — cross-adapter lifecycle handle contract
 // ─────────────────────────────────────────────────────────────────
 
-describe("lifecycle handle is uniform across every adapter (#565 — 15-platform claim)", () => {
+describe("lifecycle handle is uniform across every adapter (15-platform claim)", () => {
   it.each(ALL_PLATFORMS)(
-    "%s: getAdapter resolves AND lifecycle handle is callable + has recordActivity/stop",
+    "%s: getAdapter resolves AND lifecycle handle is callable + has stop",
     async (platform) => {
       // 1. Adapter must resolve (catches "I added a PlatformId but forgot to
       //    wire getAdapter" regressions across the 14-platform surface).
@@ -87,46 +84,18 @@ describe("lifecycle handle is uniform across every adapter (#565 — 15-platform
       //    once and trusts it works identically regardless of detection.
       const handle = startLifecycleGuard({
         checkIntervalMs: 50,
-        idleTimeoutMs: 0, // disable idle path; we only test handle shape
         isParentAlive: () => true,
         onShutdown: () => {},
       });
 
       try {
         expect(typeof handle).toBe("function");
-        expect(typeof handle.recordActivity).toBe("function");
         expect(typeof handle.stop).toBe("function");
-
-        // 3. recordActivity must be a no-throw bump regardless of platform.
-        expect(() => handle.recordActivity()).not.toThrow();
-        expect(() => handle.recordActivity()).not.toThrow();
       } finally {
         handle.stop();
       }
     },
   );
-
-  it("idle-shutdown fires uniformly when activity is silent (default behaviour every platform inherits)", async () => {
-    if (process.stdin.isTTY) return; // mirror lifecycle.ts skip
-    let shutdownCalled = false;
-    let fakeNow = 1_000_000;
-    const handle = startLifecycleGuard({
-      checkIntervalMs: 15,
-      idleTimeoutMs: 50,
-      isParentAlive: () => true,
-      onShutdown: () => {
-        shutdownCalled = true;
-      },
-      now: () => fakeNow,
-    });
-    try {
-      fakeNow += 200;
-      await new Promise((r) => setTimeout(r, 80));
-      expect(shutdownCalled).toBe(true);
-    } finally {
-      handle.stop();
-    }
-  });
 });
 
 // ─────────────────────────────────────────────────────────────────

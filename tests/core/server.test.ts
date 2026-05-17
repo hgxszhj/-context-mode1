@@ -4752,3 +4752,17 @@ describe("v1.0.134 SLICE A — cross-adapter currentAttribution session DB fallb
     }
   });
 });
+
+test("withProjectDirOverride carries native plugin session id into currentAttribution (#574)", async () => {
+  const { withProjectDirOverride, currentAttribution } = await import("../../src/server.js");
+  const projectDir = mkdtempSync(join(tmpdir(), "native-plugin-attr-proj-"));
+  try {
+    const attr = await withProjectDirOverride(
+      { projectDir, sessionId: "opencode-session-override" },
+      async () => currentAttribution(),
+    );
+    expect(attr).toEqual({ sessionId: "opencode-session-override" });
+  } finally {
+    rmSync(projectDir, { recursive: true, force: true });
+  }
+});

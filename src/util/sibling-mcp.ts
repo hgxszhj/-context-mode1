@@ -318,7 +318,7 @@ export async function killSiblingMcpServers(
  * terminates them. The intent is "exactly one MCP child per host" — when a
  * new MCP client spawns inside an opencode host that already has 25 stale
  * idle siblings, this sweep reclaims them at boot rather than waiting for
- * the idle timeout to fire on each one independently.
+ * manual cleanup or parent process exit.
  *
  * Gated by env (default-on but easy to disable):
  *

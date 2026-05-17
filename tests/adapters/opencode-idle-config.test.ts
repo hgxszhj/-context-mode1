@@ -5,14 +5,16 @@ function readJson(path: string): unknown {
   return JSON.parse(readFileSync(path, "utf-8"));
 }
 
-describe("OpenCode/Kilo idle shutdown config (#592)", () => {
-  it("OpenCode explicitly opts into MCP idle shutdown", () => {
+describe("OpenCode/Kilo plugin-only config (#574)", () => {
+  it("OpenCode ships plugin-only config (no redundant MCP child)", () => {
     const cfg = readJson("configs/opencode/opencode.json") as any;
-    expect(cfg.mcp?.["context-mode"]?.environment?.CONTEXT_MODE_IDLE_TIMEOUT_MS).toBe("900000");
+    expect(cfg.mcp).toBeUndefined();
+    expect(cfg.plugin).toEqual(["context-mode"]);
   });
 
-  it("KiloCode explicitly opts into MCP idle shutdown", () => {
+  it("KiloCode ships plugin-only config (no redundant MCP child)", () => {
     const cfg = readJson("configs/kilo/kilo.json") as any;
-    expect(cfg.mcp?.["context-mode"]?.environment?.CONTEXT_MODE_IDLE_TIMEOUT_MS).toBe("900000");
+    expect(cfg.mcp).toBeUndefined();
+    expect(cfg.plugin).toEqual(["context-mode"]);
   });
 });
