@@ -480,6 +480,17 @@ export class OpenCodeAdapter extends BaseAdapter implements HookAdapter {
     }
 
     settings.plugin = plugins;
+
+    const mcp = settings.mcp;
+    if (mcp && typeof mcp === "object" && !Array.isArray(mcp)) {
+      const servers = mcp as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(servers, "context-mode")) {
+        delete servers["context-mode"];
+        changes.push("Removed legacy context-mode MCP block (plugin-native tools)");
+      }
+      if (Object.keys(servers).length === 0) delete settings.mcp;
+    }
+
     this.writeSettings(settings);
     return changes;
   }
